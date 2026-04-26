@@ -52,3 +52,7 @@ Thumbs.db
 # Application specific
 uploads/
 *.db
+
+# Chrome/Chromedriver (test automation)
+chrome/
+chromedriver/
