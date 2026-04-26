@@ -12,13 +12,15 @@ Backend REST complet, sécurisé et professionnel pour la plateforme bancaire **
 | Spring Boot | 3.2.0 | Framework principal |
 | Spring Security | 6.x | Authentification & autorisation |
 | Spring Data JPA | 3.x | ORM / accès base de données |
-| MySQL | 8.0+ | Base de données (x2) |
+| PostgreSQL | 14+ | Base de données (x2) |
 | JWT (jjwt) | 0.12.3 | Tokens d'authentification |
-| Lombok | latest | Réduction du boilerplate |
+| Lombok | 1.18.26 | Réduction du boilerplate |
 | Springdoc OpenAPI | 2.3.0 | Documentation Swagger |
-| iText PDF | 5.5.13 | Export PDF |
+| iText PDF | 5.5.13.3 | Export PDF |
+| Apache POI | 5.2.5 | Export Excel |
 | Apache Commons CSV | 1.10 | Export CSV |
 | Spring AOP | 3.x | Logging automatique |
+| Spring Actuator | 3.x | Health checks |
 
 ---
 
@@ -26,7 +28,7 @@ Backend REST complet, sécurisé et professionnel pour la plateforme bancaire **
 
 - **Java 17** ou supérieur
 - **Maven 3.8+**
-- **MySQL 8.0+** (deux bases de données : `core_db` et `audit_db`)
+- **PostgreSQL 14+** (deux bases de données : `ennedibank` et `ennedibank_audit`)
 - **Git**
 
 ---
@@ -36,49 +38,44 @@ Backend REST complet, sécurisé et professionnel pour la plateforme bancaire **
 ### 1. Cloner le projet
 
 ```bash
-git clone https://github.com/ton-org/ennedi-bank-backend.git
-cd ennedi-bank-backend
+git clone https://github.com/DariusUlrich/gestionBancaire.git
+cd ennedibank-bank-backend
 ```
 
-### 2. Créer les bases de données MySQL
+### 2. Créer les bases de données PostgreSQL
 
 ```sql
--- Connexion à MySQL en tant que root
-mysql -u root -p
+-- Connexion à PostgreSQL
+psql -U postgres
 
 -- Créer les deux bases de données
-CREATE DATABASE IF NOT EXISTS core_db
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-CREATE DATABASE IF NOT EXISTS audit_db
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE ennedibank;
+CREATE DATABASE ennedibank_audit;
 
 -- Créer un utilisateur dédié (recommandé en production)
-CREATE USER 'ennedi_user'@'localhost' IDENTIFIED BY 'ennedi_password_secure';
-GRANT ALL PRIVILEGES ON core_db.* TO 'ennedi_user'@'localhost';
-GRANT ALL PRIVILEGES ON audit_db.* TO 'ennedi_user'@'localhost';
-FLUSH PRIVILEGES;
+CREATE USER ennedibank_user WITH ENCRYPTED PASSWORD 'your_secure_password';
+GRANT ALL PRIVILEGES ON DATABASE ennedibank TO ennedibank_user;
+GRANT ALL PRIVILEGES ON DATABASE ennedibank_audit TO ennedibank_user;
 ```
 
-### 3. Configurer les variables de connexion
+### 3. Configurer les variables d'environnement (optionnel)
 
-Modifier `src/main/resources/application.yml` :
+L'application utilise des variables d'environnement avec des valeurs par défaut. Vous pouvez les configurer sans modifier le `application.yml` :
 
-```yaml
-spring:
-  datasource:
-    url: jdbc:mysql://localhost:3306/core_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-    username: root          # ← modifier
-    password: root          # ← modifier
+```bash
+export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ennedibank?currentSchema=core,public
+export SPRING_DATASOURCE_USERNAME=postgres
+export SPRING_DATASOURCE_PASSWORD=your_password
 
-audit:
-  datasource:
-    url: jdbc:mysql://localhost:3306/audit_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-    username: root          # ← modifier
-    password: root          # ← modifier
+export AUDIT_DB_URL=jdbc:postgresql://localhost:5432/ennedibank_audit
+export AUDIT_DB_USERNAME=postgres
+export AUDIT_DB_PASSWORD=your_password
+
+export JWT_SECRET=your_256_bit_hex_secret_key_here
+export PORT=8080
 ```
+
+> 💡 Alternative : modifier directement `src/main/resources/application.yml`.
 
 ### 4. Installer les dépendances et démarrer
 
@@ -91,12 +88,12 @@ mvn spring-boot:run
 
 # OU build un JAR exécutable
 mvn clean package -DskipTests
-java -jar target/ennedi-bank-backend-1.0.0.jar
+java -jar target/ennedi-bank.jar
 ```
 
 L'application démarre sur : **http://localhost:8080**
 
-> 💡 Hibernate crée automatiquement les tables au premier démarrage (`ddl-auto: update`).
+> ⚠️ Hibernate est configuré avec `ddl-auto: none`. Vous devez exécuter les scripts SQL de la base de données avant le premier démarrage (voir dossier `database/`).
 
 ---
 
@@ -135,6 +132,7 @@ src/main/java/com/ennedibank/
 ├── controller/
 │   ├── AuthController.java         # POST /api/auth/login|register|logout|me
 │   ├── UserController.java         # CRUD /api/users + profil + avatar
+│   ├── AccountRequestController.java # /api/account-requests (demandes d'ouverture)
 │   ├── AccountController.java      # CRUD /api/accounts + suspend|activate
 │   ├── TransactionController.java  # /api/transactions + transfer + export
 │   ├── NotificationController.java # /api/notifications
@@ -149,6 +147,7 @@ src/main/java/com/ennedibank/
 │   ├── core/                       # Entités → core_db
 │   │   ├── User.java
 │   │   ├── Account.java
+│   │   ├── AccountRequest.java     # Demandes d'ouverture de compte
 │   │   ├── Transaction.java
 │   │   └── Notification.java
 │   └── audit/                      # Entités → audit_db
@@ -179,6 +178,7 @@ src/main/java/com/ennedibank/
     ├── AuditService.java           # Enregistrement audit (async)
     ├── AuthService.java            # Login, register, me
     ├── UserService.java            # CRUD utilisateurs + avatar
+    ├── AccountRequestService.java  # Gestion des demandes de compte
     ├── AccountService.java         # CRUD comptes bancaires
     ├── TransactionService.java     # Virements + historique
     ├── NotificationService.java    # Notifications
@@ -245,11 +245,24 @@ POST /api/auth/login
 
 ---
 
+### 📝 Demandes de compte `/api/account-requests`
+
+| Méthode | Endpoint | Rôle | Description |
+|---|---|---|---|
+| POST | `/api/account-requests` | USER | Créer une demande d'ouverture de compte |
+| GET | `/api/account-requests/my` | USER | Mes demandes |
+| GET | `/api/account-requests/pending` | ADMIN | Demandes en attente |
+| GET | `/api/account-requests` | ADMIN | Toutes les demandes (filtre statut optionnel) |
+| PUT | `/api/account-requests/{id}/approve` | ADMIN | Valider une demande |
+| PUT | `/api/account-requests/{id}/reject` | ADMIN | Refuser une demande |
+
+---
+
 ### 🏦 Comptes `/api/accounts`
 
 | Méthode | Endpoint | Rôle | Description |
 |---|---|---|---|
-| GET | `/api/accounts` | ADMIN | Tous les comptes |
+| GET | `/api/accounts` | ADMIN | Tous les comptes (paginé) |
 | GET | `/api/accounts/my` | USER | Mes comptes |
 | GET | `/api/accounts/{id}` | ANY | Par ID |
 | GET | `/api/accounts/{id}/balance` | ANY | Solde |
@@ -329,7 +342,7 @@ Paramètres : `?page=0&size=20&severity=HIGH&action=LOGIN&search=admin`
 
 ### JWT
 - Token valide **24 heures** (`jwt.expiration=86400000`)
-- Refresh token valide **7 jours**
+- Refresh token valide **7 jours** (`jwt.refresh-expiration=604800000`)
 - Algorithme : **HS256**
 - Stockage côté client : `localStorage`
 
@@ -338,7 +351,7 @@ Paramètres : `?page=0&size=20&severity=HIGH&action=LOGIN&search=admin`
 |---|---|
 | `SUPER_ADMIN` | Tout |
 | `ADMIN` | Dashboard, users, accounts, transactions, reports, audit |
-| `USER` | Ses comptes, ses transactions, son profil |
+| `USER` | Ses comptes, ses transactions, son profil, demandes de compte |
 
 ### Protections actives
 - ✅ BCrypt (force 12) pour les mots de passe
@@ -355,15 +368,16 @@ Paramètres : `?page=0&size=20&severity=HIGH&action=LOGIN&search=admin`
 ## 🗄️ Architecture Double Base de Données
 
 ```
-core_db (données métier)          audit_db (traçabilité)
-├── users                         ├── audit_logs
-├── accounts                      ├── login_attempts
-├── transactions                  └── security_events
-└── notifications
+ennedibank (données métier)       ennedibank_audit (traçabilité)
+├── core.users                    ├── audit_logs
+├── core.accounts                 ├── login_attempts
+├── core.account_requests         └── security_events
+├── core.transactions
+└── core.notifications
 ```
 
-- **core_db** : toutes les données fonctionnelles
-- **audit_db** : traçabilité 100%, logs immuables, événements de sécurité
+- **ennedibank (schema core)** : toutes les données fonctionnelles
+- **ennedibank_audit** : traçabilité 100%, logs immuables, événements de sécurité
 - Les deux bases sont gérées par deux `DataSource` Spring séparés
 
 ---
@@ -431,7 +445,7 @@ mvn spring-boot:run
 
 # Build production
 mvn clean package -DskipTests
-java -jar target/ennedi-bank-backend-1.0.0.jar
+java -jar target/ennedi-bank.jar
 
 # Tests unitaires
 mvn test
@@ -447,25 +461,43 @@ mvn versions:display-dependency-updates
 
 ## 🚀 Déploiement Production
 
+### Fichier JAR généré
+
+Le build Maven produit `target/ennedi-bank.jar` (voir `<finalName>` dans le `pom.xml`).
+
 ### Variables d'environnement recommandées
 
 ```bash
-export DB_URL=jdbc:mysql://prod-server:3306/core_db
-export DB_USER=ennedi_prod
-export DB_PASSWORD=secret_password_prod
-export AUDIT_DB_URL=jdbc:mysql://prod-server:3306/audit_db
+export SPRING_DATASOURCE_URL=jdbc:postgresql://prod-server:5432/ennedibank?currentSchema=core,public
+export SPRING_DATASOURCE_USERNAME=ennedi_prod
+export SPRING_DATASOURCE_PASSWORD=secret_password_prod
+export AUDIT_DB_URL=jdbc:postgresql://prod-server:5432/ennedibank_audit
+export AUDIT_DB_USERNAME=ennedi_prod
+export AUDIT_DB_PASSWORD=secret_password_prod
 export JWT_SECRET=your_256_bit_hex_secret_key_here
 export JWT_EXPIRATION=86400000
+export PORT=8080
 ```
 
 ### Docker (optionnel)
 
 ```dockerfile
-FROM openjdk:17-jdk-slim
-COPY target/ennedi-bank-backend-1.0.0.jar app.jar
+FROM eclipse-temurin:17-jdk-alpine
+WORKDIR /app
+COPY target/ennedi-bank.jar app.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app.jar"]
+ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
+
+---
+
+## 🏥 Health Check (Actuator)
+
+L'application expose un endpoint de santé :
+
+| URL | Description |
+|---|---|
+| `GET /actuator/health` | Vérification de l'état de l'application (public) |
 
 ---
 
@@ -475,7 +507,7 @@ ENTRYPOINT ["java", "-jar", "/app.jar"]
 > puis le promouvoir en ADMIN directement en base :
 
 ```sql
-UPDATE core_db.users SET role = 'ADMIN' WHERE email = 'admin@ennedi-bank.com';
+UPDATE core.users SET role = 'ADMIN' WHERE email = 'admin@ennedi-bank.com';
 ```
 
 ---
@@ -487,4 +519,22 @@ Tous les endpoints correspondent exactement aux services Angular définis dans l
 
 ---
 
-*ENNEDI-BANK Backend — Développé avec Spring Boot 3 · Java 17 · Niveau Production*
+## 🧪 Tests & Qualité
+
+Le projet inclut :
+- Tests unitaires avec JUnit 5 et Mockito
+- Tests de sécurité avec `spring-security-test`
+- Logging AOP pour le traçage des performances
+
+```bash
+# Exécuter tous les tests
+mvn test
+
+# Exécuter un test spécifique
+mvn test -Dtest=AuthServiceTest
+```
+
+---
+
+*ENNEDI-BANK Backend — Développé avec Spring Boot 3 · Java 17 · PostgreSQL · Niveau Production*
+
