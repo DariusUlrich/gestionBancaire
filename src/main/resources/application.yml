@@ -1,0 +1,109 @@
+spring:
+  application:
+    name: ennedi-bank-backend
+
+  # ============================================================
+  # DATASOURCE PRINCIPALE (core_db)
+  # ============================================================
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ennedibank?currentSchema=core,public}
+    username: ${SPRING_DATASOURCE_USERNAME:ahmat_adoum_assoudi}
+    password: ${SPRING_DATASOURCE_PASSWORD:1@@12@2@}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      pool-name: CoreHikariPool
+
+  # ============================================================
+  # JPA / HIBERNATE
+  # ============================================================
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+        use_sql_comments: false
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+
+  # ============================================================
+  # JACKSON
+  # ============================================================
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: false
+    date-format: yyyy-MM-dd'T'HH:mm:ss
+
+# ============================================================
+# AUDIT DATABASE (audit_db) - datasource secondaire
+# ============================================================
+audit:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ennedibank_audit
+    username: ahmat_adoum_assoudi
+    password: '1@@12@2@'
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      pool-name: AuditHikariPool
+
+# ============================================================
+# JWT
+# ============================================================
+jwt:
+  secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+  expiration: 86400000       # 24 heures
+  refresh-expiration: 604800000  # 7 jours
+
+# ============================================================
+# SERVEUR
+# ============================================================
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: always
+    include-binding-errors: always
+
+# ============================================================
+# FICHIERS UPLOAD
+# ============================================================
+file:
+  upload-dir: ./uploads
+  max-size: 5242880  # 5MB
+
+# ============================================================
+# SWAGGER / OPENAPI
+# ============================================================
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+  info:
+    title: ENNEDI-BANK API
+    description: API REST pour la plateforme bancaire ENNEDI-BANK
+    version: 1.0.0
+
+# ============================================================
+# LOGS
+# ============================================================
+logging:
+  level:
+    com.ennedibank: DEBUG
+    org.springframework.security: INFO
+    org.hibernate.SQL: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
